@@ -5,10 +5,44 @@ if sys.version_info >= (3, 0):
     import tkinter as tk
     from tkinter import filedialog as fd
     from tkinter import messagebox as mb
+    from tkinter import simpledialog as sd
 else:
     import Tkinter as tk
     import tkFileDialog as fd
     import tkMessageBox as mb
+    import tkSimpleDialog as sd
+
+
+class ValueScale(tk.Scale):
+    def __init__(self, master, **kwargs):
+        tk.Scale.__init__(self, master, takefocus=True, **kwargs)
+        self.bind("<Button-1>", self.edit_value)
+        self.bind("<Return>", self.edit_value)
+        self.bind("<KP_Enter>", self.edit_value)
+
+    def edit_value(self, event):
+        # Only handle clicks above the track. Leave dragging and stepping to Tk.
+        if event.num == 1 and (self.identify(event.x, event.y) or event.y >= self.coords()[1]):
+            return
+        low, high = int(float(self["from"])), int(float(self["to"]))
+        prompt = "Enter a whole number for {} ({} to {}).".format(self["label"], low, high)
+        parent = self.winfo_toplevel()
+        while True:
+            text = sd.askstring("Set Value", prompt, initialvalue=self.get(), parent=parent)
+            if text is None:
+                break
+            # Tk's integer dialog interprets leading zeros as octal.
+            text = text.strip()
+            try:
+                value = int(text, 10) if text.isdigit() else None
+            except ValueError:
+                value = None
+            if value is not None and low <= value <= high:
+                self.set(value)
+                break
+            mb.showwarning("Invalid value", prompt, parent=parent)
+        self.focus_set()
+        return "break"
 
 
 class PyVega:
@@ -136,33 +170,35 @@ class PyVega:
 
         # We need fan sliders now!
         self.fan_s_frame = tk.Frame(self.window, width=1000, height=100)
-        self.fs1 = tk.Scale(self.fan_s_frame, from_=200, to=4900, label="Min Speed", orient=tk.HORIZONTAL, command=lambda x: self.min_fan(x))
+        self.fs1 = ValueScale(self.fan_s_frame, from_=200, to=4900, label="Min Speed", orient=tk.HORIZONTAL, command=lambda x: self.min_fan(x))
         self.fs1.set(self.settings["defaults"].get("minFan",200))
         self.fs1.pack(side="left")
-        self.fs2 = tk.Scale(self.fan_s_frame, from_=200, to=4900, label="Idle Speed", orient=tk.HORIZONTAL, command=lambda x: self.free_fan(x))
+        self.fs2 = ValueScale(self.fan_s_frame, from_=200, to=4900, label="Idle Speed", orient=tk.HORIZONTAL, command=lambda x: self.free_fan(x))
         self.fs2.set(self.settings["defaults"].get("freeFan",200))
         self.fs2.pack(side="left")
-        self.fs3 = tk.Scale(self.fan_s_frame, from_=200, to=4900, label="Target Speed", orient=tk.HORIZONTAL, command=lambda x: self.down_fan(x))
+        self.fs3 = ValueScale(self.fan_s_frame, from_=200, to=4900, label="Target Speed", orient=tk.HORIZONTAL, command=lambda x: self.down_fan(x))
         self.fs3.set(self.settings["defaults"].get("downFan",200))
         self.fs3.pack(side="left")
-        self.fs4 = tk.Scale(self.fan_s_frame, from_=200, to=4900, label="Max Speed", orient=tk.HORIZONTAL, command=lambda x: self.max_fan(x))
+        self.fs4 = ValueScale(self.fan_s_frame, from_=200, to=4900, label="Max Speed", orient=tk.HORIZONTAL, command=lambda x: self.max_fan(x))
         self.fs4.set(self.settings["defaults"].get("maxFan",200))
         self.fs4.pack(side="left")
         self.fan_s_frame.pack()
 
-        self.fs5 = tk.Scale(self.window, from_=100, to=7000, label="Fan Sensitivity", orient=tk.HORIZONTAL, command=lambda x: self.fan_sens(x))
+        # Keep the hint and all controls within the fixed window height.
+        self.temp_frame = tk.Frame(self.window, width=1000,height=100)
+        self.fs5 = ValueScale(self.temp_frame, from_=100, to=7000, label="Fan Sensitivity", orient=tk.HORIZONTAL, command=lambda x: self.fan_sens(x))
         self.fs5.set(self.settings["defaults"].get("senFan",4836))
-        self.fs5.pack()
+        self.fs5.pack(side="left")
 
         # Add the Target Temp and TDC% Sliders
-        self.temp_frame = tk.Frame(self.window, width=1000,height=100)
-        self.temp_target = tk.Scale(self.temp_frame, from_=10, to=100, label="TempGoal (C)", orient=tk.HORIZONTAL, command=lambda x: self.temp_slider(x))
+        self.temp_target = ValueScale(self.temp_frame, from_=10, to=100, label="TempGoal (C)", orient=tk.HORIZONTAL, command=lambda x: self.temp_slider(x))
         self.temp_target.set(self.settings["defaults"].get("tempLine",70))
         self.temp_target.pack(side="left")
-        self.power_target = tk.Scale(self.temp_frame, from_=10, to=150, label="TDC (%)", orient=tk.HORIZONTAL, command=lambda x: self.power_slider(x))
+        self.power_target = ValueScale(self.temp_frame, from_=10, to=150, label="TDC (%)", orient=tk.HORIZONTAL, command=lambda x: self.power_slider(x))
         self.power_target.set(self.settings["defaults"].get("power",50))
         self.power_target.pack(side="left")
         self.temp_frame.pack()
+        tk.Label(self.window, text="Click a slider label or number, or use Tab then Enter to type a value.").pack()
 
         # Add the Defaults, and Save buttons - as well as the OC Checkbox
         self.default_button = tk.Button(self.window, text="Reset to Defaults", command=self.defaults)
@@ -356,9 +392,11 @@ class PyVega:
             except:
                 pass
         
+        self.sliders = []
         # Add new sliders
-        for i,x in enumerate(sorted(our_list, key=lambda x:x["name"])):
-            w = tk.Scale(self.slider_frame, label=x["name"], from_=self.slider_min, to=self.slider_max, orient=tk.HORIZONTAL, command=lambda i=i,x=x: self.slider_moved(i,x))
+        for x in sorted(our_list, key=lambda x:x["name"]):
+            w = ValueScale(self.slider_frame, label=x["name"], from_=self.slider_min, to=self.slider_max, orient=tk.HORIZONTAL,
+                           command=lambda raw, x=x: self.slider_moved(raw, x))
             w.set(x["value"])
             w.pack(side="left")
             self.sliders.append({"slider":w,"value":x})
@@ -463,4 +501,5 @@ class PyVega:
             # Draw them!
             self.graph.create_line(*point_list, width=4, fill=x["color"], activefill=self.mouse_over_color)
 
-p = PyVega()
+if __name__ == "__main__":
+    p = PyVega()
